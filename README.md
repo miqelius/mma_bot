@@ -1,6 +1,6 @@
 # GeoWarrior MMA Telegram Bot
 
-Aiogram Telegram client for the GeoWarrior Fight Center API. Events, matchups and odds data are read from the same backend as the GeoWarrior website; the bot no longer queries a separate Supabase events table.
+Aiogram 3 client for the GeoWarrior Fight Center API. The bot reads event and bout data from the same backend as the website; it does not maintain a second fight database.
 
 ## Setup
 
@@ -14,31 +14,51 @@ python -m pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Configure:
-- `BOT_TOKEN`: Telegram bot token.
+Configure these values in the local `.env` file:
+
+- `BOT_TOKEN`: Telegram bot token from BotFather.
 - `MMA_API_URL`: deployed GeoWarrior base URL, without a trailing slash.
-- `MMA_BOT_API_TOKEN`: same secret configured as `MMA_BOT_API_TOKEN` in GeoWarrior's server environment.
+- `MMA_BOT_API_TOKEN`: separate random secret; it must match the server-side `MMA_BOT_API_TOKEN` configured in GeoWarrior.
+- `CACHE_TTL_SECONDS`: in-memory cache lifetime (default 45 seconds).
+- `STALE_CACHE_TTL_SECONDS`: maximum age for last-known-good data during API outages (default 600 seconds).
+- `API_TIMEOUT_SECONDS`: HTTP request timeout (default 12 seconds).
+- `BOT_TIMEZONE`: event display timezone (default `Asia/Tbilisi`).
 
-Run with `python main.py`.
+Run locally:
 
-## Bot behavior
+```bash
+python main.py
+```
 
-- Upcoming/live events from `GET /api/mma/bot`.
-- Fight matchups from the same endpoint.
-- Completed event list.
-- Profile displays the Telegram numeric ID only; the bot does not store personal data.
-- No fabricated AI probabilities. Analysis menu clearly says no predictive model is connected.
+## Features
+
+- Upcoming and live events, with past events in a separate view.
+- Published fight matchups.
+- `/start`, `/help`, `/events`, and `/fights` commands.
+- Manual refresh button.
+- Cache freshness indicator.
+- In-memory TTL cache, a shared HTTP session, retries for temporary network errors, and stale-if-error fallback.
+- HTML escaping for API-sourced text.
+- No fabricated AI win probabilities.
+
+## Cache behavior
+
+The bot normally reuses the last successful API response for 45 seconds. If GeoWarrior is temporarily unavailable, it can serve the last successful response for up to 10 minutes and clearly labels it as stale. Cache is in process memory: it resets when the bot restarts and is not shared across multiple bot instances. If the bot is scaled to multiple instances, move caching to Redis or another shared cache.
 
 ## Security
 
-The API token is server-side only. Never put it in a web client or commit a real `.env`. The GeoWarrior endpoint checks a bearer token and returns read-only data. Do not reuse the Telegram bot token as the API token.
+- Never commit `.env` or real tokens.
+- Keep `MMA_BOT_API_TOKEN` server-side only; never expose it in website JavaScript.
+- Use a separate random API secret; do not reuse the Telegram bot token.
+- The bot currently does not persist Telegram user profiles or favorites.
 
-## Verification checklist
+## Tests
 
-1. Apply GeoWarrior migration `003_mma_fight_center.sql`.
-2. Set the same random API secret in GeoWarrior's `MMA_BOT_API_TOKEN` and this bot's `.env`.
-3. Set `MMA_API_URL` to the deployed GeoWarrior domain.
-4. Verify `GET /api/mma/bot` with an Authorization Bearer header.
-5. Run the bot and test `/start`, events, matchups and completed events.
+```bash
+BOT_TOKEN='123456:TEST_TOKEN' \
+MMA_API_URL='https://example.com' \
+MMA_BOT_API_TOKEN='test-api-token' \
+python -m unittest discover -s tests -v
+```
 
-The bot has not been deployed or exercised against live credentials/data by this repository change.
+CI compiles the Python files and runs the unit tests. Live integration still requires the GeoWarrior migration, matching server/bot API secrets, a deployed API endpoint, and a real Telegram bot token.
