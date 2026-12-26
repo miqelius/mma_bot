@@ -8,9 +8,16 @@ import aiohttp
 
 logger = logging.getLogger(__name__)
 
+FAILURE_COOLDOWN_SECONDS = 15
+MIN_FORCE_INTERVAL_SECONDS = 5
+
 
 class GeoWarriorAPIError(RuntimeError):
-    """Raised when GeoWarrior returns unusable data."""
+    """Raised when GeoWarrior returns an invalid or unusable response."""
+
+
+class GeoWarriorTemporaryError(GeoWarriorAPIError):
+    """Raised for temporary network, rate-limit, or upstream-server failures."""
 
 
 @dataclass
@@ -20,7 +27,7 @@ class CacheEntry:
 
 
 class GeoWarriorClient:
-    """One reusable HTTP session + TTL cache + stale-if-error fallback."""
+    """Reusable HTTP session with TTL cache and transient-error fallback."""
 
     def __init__(
         self,
@@ -38,6 +45,7 @@ class GeoWarriorClient:
         self.session: aiohttp.ClientSession | None = None
         self.cache: CacheEntry | None = None
         self.lock = asyncio.Lock()
+        self.failed_at: float | None = None
 
     async def start(self) -> None:
         if self.session is None or self.session.closed:
@@ -62,14 +70,13 @@ class GeoWarriorClient:
         if not isinstance(payload, dict):
             raise GeoWarriorAPIError("API response must be a JSON object")
 
-        # The public bot contract is intentionally strict: unexpected payloads
-        # should fail visibly rather than silently show empty data.
+        # Both arrays are required by the documented /api/mma/bot contract.
         for key in ("events", "bouts"):
-            if key in payload and not isinstance(payload[key], list):
+            if key not in payload:
+                raise GeoWarriorAPIError(f"API response is missing '{key}'")
+            if not isinstance(payload[key], list):
                 raise GeoWarriorAPIError(f"API field '{key}' must be a list")
 
-        payload.setdefault("events", [])
-        payload.setdefault("bouts", [])
         return payload
 
     async def _request(self) -> dict[str, Any]:
@@ -88,12 +95,8 @@ class GeoWarriorClient:
                         )
 
                     if response.status == 429 or response.status >= 500:
-                        raise aiohttp.ClientResponseError(
-                            request_info=response.request_info,
-                            history=response.history,
-                            status=response.status,
-                            message="Temporary GeoWarrior API error",
-                            headers=response.headers,
+                        raise GeoWarriorTemporaryError(
+                            f"Temporary GeoWarrior API error (HTTP {response.status})"
                         )
 
                     if response.status != 200:
@@ -111,6 +114,10 @@ class GeoWarriorClient:
 
                     return self._validate(payload)
 
+            except GeoWarriorTemporaryError as exc:
+                last_error = exc
+                if attempt < 2:
+                    await asyncio.sleep(0.4 * (2 ** attempt))
             except GeoWarriorAPIError:
                 raise
             except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
@@ -118,44 +125,52 @@ class GeoWarriorClient:
                 if attempt < 2:
                     await asyncio.sleep(0.4 * (2 ** attempt))
 
-        raise GeoWarriorAPIError(
+        raise GeoWarriorTemporaryError(
             f"Could not reach GeoWarrior API: {last_error}"
         ) from last_error
+
+    def _stale_or_raise(
+        self, error: GeoWarriorTemporaryError
+    ) -> tuple[dict[str, Any], str, int]:
+        entry = self.cache
+        if entry:
+            age = int(time.monotonic() - entry.saved_at)
+            if age <= self.stale_ttl:
+                logger.warning("Serving stale GeoWarrior cache (%ss old)", age)
+                return entry.payload, "stale", age
+        raise error
 
     async def get_data(
         self, force_refresh: bool = False
     ) -> tuple[dict[str, Any], str, int]:
-        now = time.monotonic()
-        entry = self.cache
-        if (
-            not force_refresh
-            and entry
-            and now - entry.saved_at <= self.cache_ttl
-        ):
-            return entry.payload, "cached", int(now - entry.saved_at)
-
         async with self.lock:
             now = time.monotonic()
             entry = self.cache
+            min_age = MIN_FORCE_INTERVAL_SECONDS if force_refresh else self.cache_ttl
 
-            # Another request may have refreshed while this request waited.
             if (
-                not force_refresh
-                and entry
-                and now - entry.saved_at <= self.cache_ttl
+                self.failed_at is not None
+                and now - self.failed_at < FAILURE_COOLDOWN_SECONDS
             ):
+                return self._stale_or_raise(
+                    GeoWarriorTemporaryError("GeoWarrior API is temporarily unavailable")
+                )
+
+            if entry and now - entry.saved_at <= min_age:
                 return entry.payload, "cached", int(now - entry.saved_at)
 
             try:
                 payload = await self._request()
-                self.cache = CacheEntry(payload=payload, saved_at=time.monotonic())
-                return payload, "fresh", 0
-            except Exception:
-                logger.exception("GeoWarrior API refresh failed")
-                entry = self.cache
-                if entry:
-                    age = int(time.monotonic() - entry.saved_at)
-                    if age <= self.stale_ttl:
-                        logger.warning("Serving stale GeoWarrior cache (%ss old)", age)
-                        return entry.payload, "stale", age
+            except GeoWarriorTemporaryError as exc:
+                logger.warning("GeoWarrior API refresh failed: %s", exc)
+                self.failed_at = time.monotonic()
+                return self._stale_or_raise(exc)
+            # Authentication, HTTP 4xx (except 429), invalid JSON, and schema
+            # errors are permanent/configuration errors: never hide them with
+            # stale data and never place them in the outage cooldown.
+            except GeoWarriorAPIError:
                 raise
+
+            self.failed_at = None
+            self.cache = CacheEntry(payload=payload, saved_at=time.monotonic())
+            return payload, "fresh", 0
