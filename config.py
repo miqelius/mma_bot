@@ -1,8 +1,17 @@
 import os
 from dotenv import load_dotenv
+
 load_dotenv()
+
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY")
-if not BOT_TOKEN or not SUPABASE_URL or not SUPABASE_KEY:
-    raise ValueError("⚠️ შეავსე .env ფაილი მონაცემებით!")
+MMA_API_URL = os.getenv("MMA_API_URL")
+MMA_BOT_API_TOKEN = os.getenv("MMA_BOT_API_TOKEN")
+
+missing = [name for name, value in {
+    "BOT_TOKEN": BOT_TOKEN,
+    "MMA_API_URL": MMA_API_URL,
+    "MMA_BOT_API_TOKEN": MMA_BOT_API_TOKEN,
+}.items() if not value]
+
+if missing:
+    raise ValueError("Missing required .env settings: " + ", ".join(missing))
