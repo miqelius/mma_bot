@@ -39,6 +39,34 @@ class FormatterTests(unittest.TestCase):
     def test_render_events_empty(self):
         self.assertIn("No upcoming", render_events([]))
 
+    def test_bouts_from_completed_events_are_hidden_even_if_bout_is_scheduled(self):
+        result = render_bouts([{
+            "fighter_a_name": "Old Fighter",
+            "fighter_b_name": "Other Fighter",
+            "status": "scheduled",
+            "event_status": "completed",
+        }])
+        self.assertNotIn("Old Fighter", result)
+
+    def test_bouts_from_cancelled_or_postponed_events_are_hidden(self):
+        for parent_status in ("cancelled", "postponed"):
+            with self.subTest(parent_status=parent_status):
+                result = render_bouts([{
+                    "fighter_a_name": "Hidden Fighter",
+                    "status": "scheduled",
+                    "event_status": parent_status,
+                }])
+                self.assertNotIn("Hidden Fighter", result)
+
+    def test_weight_class_uses_localized_label(self):
+        result = render_bouts([{
+            "fighter_a_name": "Fighter A",
+            "fighter_b_name": "Fighter B",
+            "weight_class": {"en": "Lightweight", "ka": "მსუბუქი წონა"},
+        }])
+        self.assertIn("Lightweight", result)
+        self.assertNotIn("{'en':", result)
+
 
 if __name__ == "__main__":
     unittest.main()
