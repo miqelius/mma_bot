@@ -11,6 +11,8 @@ async def main() -> None:
     )
     await api.start()
     try:
+        # Polling cannot run while a webhook is configured; preserve queued updates.
+        await bot.delete_webhook(drop_pending_updates=False)
         logging.getLogger(__name__).info("GeoWarrior MMA bot is starting")
         # Keep pending updates; dropping them on every restart can lose messages.
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
