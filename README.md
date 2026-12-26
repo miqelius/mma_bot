@@ -1,53 +1,44 @@
-# MMA Telegram Menu Bot
+# GeoWarrior MMA Telegram Bot
 
-Supabase-ში შენახული MMA ღონისძიებების წამკითხველი ბოტის პროტოტიპი.
+Aiogram Telegram client for the GeoWarrior Fight Center API. Events, matchups and odds data are read from the same backend as the GeoWarrior website; the bot no longer queries a separate Supabase events table.
 
-## Implemented behavior
-
-- `/start` attempts to upsert the Telegram user into `users`, then shows the menu.
-- Upcoming/history callbacks query `events` with `status=scheduled` or `status=completed`.
-- Profile shows the Telegram user ID.
-- The three scenario buttons return fixed strings and percentages. They do not run inference, use fight inputs, or calculate probabilities.
-
-## Local setup
+## Setup
 
 ```bash
 git clone https://github.com/miqelius/mma_bot.git
 cd mma_bot
+git checkout feature/geowarrior-api-integration
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-```
-
-```bash
 cp .env.example .env
-# Configure your own Telegram token and server-side Supabase credentials.
-python main.py
 ```
 
-`config.py` loads `.env` and requires `BOT_TOKEN`, `SUPABASE_URL` and `SUPABASE_KEY`. Never put a privileged Supabase key in frontend code or commit it.
+Configure:
+- `BOT_TOKEN`: Telegram bot token.
+- `MMA_API_URL`: deployed GeoWarrior base URL, without a trailing slash.
+- `MMA_BOT_API_TOKEN`: same secret configured as `MMA_BOT_API_TOKEN` in GeoWarrior's server environment.
 
-## Database contract observed in source
+Run with `python main.py`.
 
-| Table | Fields referenced by the bot |
-| --- | --- |
-| `users` | `id` (Telegram numeric ID, used by upsert), `username` |
-| `events` | `name`, `event_date`, `status`, `winner_name` |
+## Bot behavior
 
-No schema migration or RLS policy is included. These are fields used by the code, not a complete verified schema. Configure permissions for the intended server-side access before testing; an existing hosted database was not inspected.
+- Upcoming/live events from `GET /api/mma/bot`.
+- Fight matchups from the same endpoint.
+- Completed event list.
+- Profile displays the Telegram numeric ID only; the bot does not store personal data.
+- No fabricated AI probabilities. Analysis menu clearly says no predictive model is connected.
 
-## Manual check
+## Security
 
-With your own test tables, send `/start`, check the user upsert, then inspect scheduled/completed event lists. An empty events table should produce an empty-state message. Scenario values remain the same for every user.
+The API token is server-side only. Never put it in a web client or commit a real `.env`. The GeoWarrior endpoint checks a bearer token and returns read-only data. Do not reuse the Telegram bot token as the API token.
 
-## Limits
+## Verification checklist
 
-Synchronous database requests run inside async handlers. The bot has no event import, prediction model, payment, user statistics, or automatic news ingestion. Startup deletes the webhook and drops pending updates; do not run against an existing bot unless that behavior is intended. No automated tests are included.
+1. Apply GeoWarrior migration `003_mma_fight_center.sql`.
+2. Set the same random API secret in GeoWarrior's `MMA_BOT_API_TOKEN` and this bot's `.env`.
+3. Set `MMA_API_URL` to the deployed GeoWarrior domain.
+4. Verify `GET /api/mma/bot` with an Authorization Bearer header.
+5. Run the bot and test `/start`, events, matchups and completed events.
 
-## Source map
-
-`main.py`: polling entrypoint. `bot.py`: menu and callbacks. `config.py`: settings. `database.py`: Supabase client.
-
-## Verification scope
-
-Documentation was checked against the default-branch source on 2026-11-08. Source inspection and Python syntax checks do not establish a working deployment. External services, credentials, and live data were not exercised.
+The bot has not been deployed or exercised against live credentials/data by this repository change.
