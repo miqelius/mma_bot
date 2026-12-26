@@ -55,12 +55,11 @@ def clean(value: Any, limit: int = 120) -> str:
     return escape(text[:limit])
 
 
-def localized(value: Any) -> str:
+def localized(value: Any, default: str = "Unknown") -> str:
+    """Read a translated JSON object, preferring English then Georgian/Russian."""
     if isinstance(value, dict):
-        return str(
-            value.get("en") or value.get("ka") or value.get("ru") or "Unknown"
-        )
-    return str(value or "Unknown")
+        return str(value.get("en") or value.get("ka") or value.get("ru") or default)
+    return str(value) if value not in (None, "") else default
 
 
 def parse_date(value: Any) -> datetime | None:
@@ -146,24 +145,37 @@ def render_events(events: list[dict[str, Any]], past: bool = False) -> str:
 
 
 def render_bouts(bouts: list[dict[str, Any]]) -> str:
-    if not bouts:
-        return "No fight matchups published yet."
+    # A bout may remain marked "scheduled" after its parent event has ended.
+    # Respect both statuses so old cards are not presented as upcoming matchups.
+    excluded_statuses = {
+        "completed", "complete", "finished",
+        "cancelled", "canceled", "postponed",
+    }
+    active = [
+        bout for bout in bouts
+        if isinstance(bout, dict)
+        and event_status(bout) not in excluded_statuses
+        and str(bout.get("event_status") or "").strip().lower() not in excluded_statuses
+    ]
+    active.sort(key=lambda bout: event_status(bout) not in {"live", "in_progress", "ongoing"})
 
     lines = []
-    for bout in bouts[:12]:
-        if not isinstance(bout, dict):
-            continue
-        fighter_a = clean(bout.get("fighter_a_name") or "Fighter A", 70)
-        fighter_b = clean(bout.get("fighter_b_name") or "Fighter B", 70)
+    for bout in active[:12]:
+        fighter_a = clean(localized(bout.get("fighter_a_name") or "Fighter A"), 70)
+        fighter_b = clean(localized(bout.get("fighter_b_name") or "Fighter B"), 70)
         event = clean(localized(bout.get("event_name") or "MMA event"), 90)
         status = clean(bout.get("status") or "scheduled", 24)
-        weight = clean(bout.get("weight_class"), 40)
+        weight_value = bout.get("weight_class")
+        weight = clean(
+            localized(weight_value, default="") if isinstance(weight_value, dict) else weight_value,
+            40,
+        )
         detail = f"  {event} • {status}"
         if weight:
             detail += f" • {weight}"
         lines.append(f"• <b>{fighter_a} vs {fighter_b}</b>\n{detail}")
 
-    return "\n\n".join(lines) if lines else "No valid fight matchups found."
+    return "\n\n".join(lines) if lines else "No fight matchups published yet."
 
 
 async def load_data(force: bool = False) -> tuple[dict[str, Any], str, int]:
