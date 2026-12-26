@@ -30,6 +30,13 @@ Run locally:
 python main.py
 ```
 
+
+## Deploy (Render / Railway)
+
+The bot uses Telegram long polling, so deploy it as a **background worker** (not a web service) using the included `Dockerfile`. Configure all variables from `.env.example` in the service settings and run exactly **one instance**; two polling instances using the same Telegram bot token will conflict.
+
+The Telegram bot and GeoWarrior API must both be reachable over HTTPS. Keep `MMA_BOT_API_TOKEN` private and set the same value only in the GeoWarrior server environment and the bot worker environment.
+
 ## Features
 
 - Upcoming and live events, with past events in a separate view.
