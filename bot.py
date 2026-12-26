@@ -90,19 +90,23 @@ def is_upcoming_or_live(event: dict[str, Any]) -> bool:
     status = event_status(event)
     if status in {"live", "in_progress", "ongoing"}:
         return True
-    if status in {"completed", "complete", "finished", "cancelled", "canceled"}:
+    if status in {
+        "completed", "complete", "finished",
+        "cancelled", "canceled", "postponed",
+    }:
         return False
     starts = parse_date(event.get("starts_at"))
     return starts is None or starts >= datetime.now(timezone.utc)
 
 
 def is_completed(event: dict[str, Any]) -> bool:
-    if event_status(event) in {"completed", "complete", "finished"}:
+    status = event_status(event)
+    if status in {"live", "in_progress", "ongoing", "cancelled", "canceled", "postponed"}:
+        return False
+    if status in {"completed", "complete", "finished"}:
         return True
     starts = parse_date(event.get("starts_at"))
-    return starts is not None and starts < datetime.now(timezone.utc) and event_status(event) not in {
-        "cancelled", "canceled", "postponed"
-    }
+    return starts is not None and starts < datetime.now(timezone.utc)
 
 
 def event_title(event: dict[str, Any]) -> str:
